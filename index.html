@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Picture to Python animation</title>
+<style>
+  :root { --ink: #2a1420; --soft: #6d5260; --paper: #f7eff2; --line: #d9c3cd; --pink: #c2185b; --night: #0b0508; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 32px 20px 60px; display: grid; gap: 28px; grid-template-columns: minmax(0, 1fr) 320px; }
+  header, #codebox { grid-column: 1 / -1; }
+  h1 { margin: 0; font-size: clamp(28px, 5vw, 46px); line-height: 1.08; letter-spacing: -.02em; text-wrap: balance; }
+  h2 { margin: 0; font-size: 20px; }
+  header p { margin: 10px 0 0; color: var(--soft); max-width: 60ch; }
+  #stage { background: var(--night); border-radius: 10px; padding: 14px; display: grid; place-items: center; min-height: 340px; outline: 3px dashed transparent; outline-offset: -8px; }
+  #stage.over { outline-color: #ff8fbd; }
+  canvas { max-width: 100%; max-height: 72vh; display: block; }
+  form { display: grid; gap: 18px; align-content: start; }
+  fieldset { border: 0; margin: 0; padding: 0; }
+  label, legend { font-weight: 600; padding: 0; }
+  small { display: block; color: var(--soft); font-weight: 400; }
+  input[type=text] { width: 100%; font: inherit; padding: 9px 11px; margin-top: 5px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: inherit; }
+  input[type=range] { width: 100%; accent-color: var(--pink); }
+  .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+  .choices label { display: flex; gap: 8px; align-items: center; font-weight: 500; padding: 9px 11px; border: 1px solid var(--line); border-radius: 7px; background: #fff; cursor: pointer; }
+  .choices label:has(:checked) { border-color: var(--pink); box-shadow: inset 0 0 0 1px var(--pink); }
+  .choices input { accent-color: var(--pink); margin: 0; }
+  input[type=color] { width: 34px; height: 24px; padding: 0; border: 0; background: none; }
+  button, .pick { font: inherit; font-weight: 600; min-height: 44px; padding: 10px 18px; border-radius: 7px; border: 1px solid var(--pink); background: #fff; color: var(--pink); cursor: pointer; text-align: center; }
+  .main { background: var(--pink); color: #fff; }
+  .pick { display: block; position: relative; }
+  .pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+  :focus-visible, .pick:focus-within { outline: 3px solid #5b2a86; outline-offset: 2px; }
+  #status { margin: 0; min-height: 1.5em; color: var(--soft); }
+  #status.bad { color: #a30d2d; font-weight: 600; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+  .bar h2 { margin-right: auto; }
+  pre { margin: 0; background: var(--night); color: #f3d9e4; padding: 18px; border-radius: 10px; overflow: auto; max-height: 440px; font: 13px/1.55 Menlo, Consolas, monospace; }
+  #codebox p { color: var(--soft); }
+  @media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
+</style>
+<main>
+  <header>
+    <h1>Turn a picture into a Python animation</h1>
+    <p>Add a picture and it gets redrawn in moving letters. Then take the Python code that plays it. Your picture is never uploaded, but the code contains a small copy of it, so share the code only with people who can see the picture.</p>
+  </header>
+  <div id="stage"><canvas id="view" role="img" aria-label="Preview of the picture drawn in moving letters"></canvas></div>
+  <form id="controls">
+    <div>
+      <label class="pick main">Choose a picture<input type="file" id="file" accept="image/*"></label>
+      <p id="status" role="status">Showing a sample rose. You can also drop a picture on it.</p>
+    </div>
+    <fieldset>
+      <legend>Animation</legend>
+      <div class="choices">
+        <label><input type="radio" name="effect" value="bloom" checked>Bloom</label>
+        <label><input type="radio" name="effect" value="wave">Wave</label>
+        <label><input type="radio" name="effect" value="rain">Rain</label>
+        <label><input type="radio" name="effect" value="gather">Gather</label>
+      </div>
+    </fieldset>
+    <label>Letters to draw with <small>A name, for example. Leave empty for symbols.</small>
+      <input type="text" id="letters" maxlength="60" autocomplete="off"></label>
+    <label>Message underneath
+      <input type="text" id="message" maxlength="60" autocomplete="off" value="Made of letters."></label>
+    <fieldset>
+      <legend>Color</legend>
+      <div class="choices">
+        <label><input type="radio" name="color" value="original" checked>Original</label>
+        <label><input type="radio" name="color" value="tint">One color <input type="color" id="tint" value="#ff5fa8" aria-label="Pick the color"></label>
+      </div>
+    </fieldset>
+    <label>Detail <small id="size"></small>
+      <input type="range" id="detail" min="50" max="160" step="10" value="100"></label>
+    <button type="button" id="pause" aria-pressed="false">Pause</button>
+  </form>
+  <section id="codebox">
+    <div class="bar">
+      <h2>Your Python code</h2>
+      <button type="button" id="copy">Copy code</button>
+      <button type="button" id="download" class="main">Download animation.py</button>
+    </div>
+    <pre id="code" tabindex="0" aria-label="Python code"></pre>
+    <p>To play it, open a terminal where you saved the file and run <code>python3 animation.py</code> (on Windows, <code>python animation.py</code>). It needs Python 3 and nothing else. Press Ctrl+C to stop.</p>
+  </section>
+</main>
+
+<script id="core">
+// Everything here is drawn twice: once by this preview, once by the Python it writes. test.mjs checks they agree.
+const RAMP = " .:-=+*#%@";
+const { sin, exp, hypot, floor, min, max, PI } = Math;
+const mod = (a, b) => a - b * floor(a / b); // like Python's %
+const noise = (x, y) => mod(sin(x * 12.9898 + y * 78.233) * 43758.5453, 1);
+
+// Each effect returns where to read the picture, and how bright to draw it.
+const EFFECTS = {
+  bloom: {
+    js(x, y, t, W, H) {
+      t = mod(t, 9);
+      const gap = t / 3 - hypot(x - W / 2, (y - H / 2) * 2) / hypot(W / 2, H);
+      if (gap < 0) return [x, y, 0];
+      const glow = 1 + 1.2 * max(0, 1 - gap * 8) + 0.15 * sin(t * 3 + noise(x, y) * 2 * PI);
+      return [x, y, glow * min(1, 9 - t)];
+    },
+    py: String.raw`    t %= 9
+    gap = t / 3 - math.hypot(x - WIDTH / 2, (y - HEIGHT / 2) * 2) / math.hypot(WIDTH / 2, HEIGHT)
+    if gap < 0:
+        return x, y, 0
+    glow = 1 + 1.2 * max(0, 1 - gap * 8) + 0.15 * math.sin(t * 3 + noise(x, y) * 2 * math.pi)
+    return x, y, glow * min(1, 9 - t)`,
+  },
+  wave: {
+    js: (x, y, t) => [x + 2.5 * sin(y * 0.25 + t * 2.2), y + 0.8 * sin(x * 0.12 + t * 1.6), 1 + 0.25 * sin(x * 0.2 + y * 0.3 - t * 2.5)],
+    py: String.raw`    glow = 1 + 0.25 * math.sin(x * 0.2 + y * 0.3 - t * 2.5)
+    return x + 2.5 * math.sin(y * 0.25 + t * 2.2), y + 0.8 * math.sin(x * 0.12 + t * 1.6), glow`,
+  },
+  rain: {
+    js(x, y, t, W, H) {
+      const drop = t * (14 + 10 * noise(x, 0)) + noise(x, 1) * H * 2;
+      return [x, y, 0.35 + 1.5 * exp(-0.22 * mod(drop - y, H * 1.6))];
+    },
+    py: String.raw`    drop = t * (14 + 10 * noise(x, 0)) + noise(x, 1) * HEIGHT * 2
+    return x, y, 0.35 + 1.5 * math.exp(-0.22 * ((drop - y) % (HEIGHT * 1.6)))`,
+  },
+  gather: {
+    js(x, y, t, W, H) {
+      t = mod(t, 8);
+      const spread = max(0, 1 - t / 2.5, t - 7) ** 2;
+      return [x + (noise(x, y) - 0.5) * W * spread, y + (noise(y, x) - 0.5) * H * spread, 1 - 0.5 * spread];
+    },
+    py: String.raw`    t %= 8
+    spread = max(0, 1 - t / 2.5, t - 7) ** 2
+    return x + (noise(x, y) - 0.5) * WIDTH * spread, y + (noise(y, x) - 0.5) * HEIGHT * spread, 1 - 0.5 * spread`,
+  },
+};
+
+// One character and its color, or null for an empty cell.
+function cell(art, x, y, t) {
+  const { width: W, height: H, pixels, letters, effect } = art;
+  let [sx, sy, light] = EFFECTS[effect].js(x, y, t, W, H);
+  sx = floor(sx); sy = floor(sy);
+  if (light <= 0 || sx < 0 || sx >= W || sy < 0 || sy >= H) return null;
+  const spot = sy * W + sx;
+  const color = [0, 1, 2].map(k => min(255, floor(pixels[spot * 3 + k] * light)));
+  const bright = (3 * color[0] + 6 * color[1] + color[2]) / 2550;
+  if (bright < 0.03) return null;
+  return [letters ? letters[spot % letters.length] : RAMP[min(9, floor(bright * 10))], color];
+}
+
+const plain = text => text.normalize("NFC").replace(/[\p{C}\u2028\u2029]/gu, "");
+// Only one-column characters keep the picture lined up in a terminal.
+const oneColumn = text => plain(text).replace(/[^\u0021-\u007e\u00a1-\u024f\u0370-\u052f♥★●]/g, "");
+
+function python(art, picture) {
+  return String.raw`"""A picture drawn in moving letters. Run: python3 animation.py  (Ctrl+C to stop)"""
+import base64
+import math
+import os
+import shutil
+import sys
+import time
+
+LETTERS = ${JSON.stringify(art.letters)}  # leave empty to draw with symbols
+MESSAGE = ${JSON.stringify(art.message)}
+FPS = 15
+WIDTH, HEIGHT = ${art.width}, ${art.height}
+RAMP = "${RAMP}"
+
+
+def noise(x, y):
+    return math.sin(x * 12.9898 + y * 78.233) * 43758.5453 % 1
+
+
+def ${art.effect}(x, y, t):
+    """Return where to read the picture, and how bright to draw it."""
+${EFFECTS[art.effect].py}
+
+
+def cell(x, y, t):
+    """Return one character and its color, or None for an empty cell."""
+    sx, sy, light = ${art.effect}(x, y, t)
+    sx, sy = math.floor(sx), math.floor(sy)
+    if light <= 0 or not (0 <= sx < WIDTH and 0 <= sy < HEIGHT):
+        return None
+    spot = sy * WIDTH + sx
+    r, g, b = (min(255, int(c * light)) for c in PICTURE[spot * 3:spot * 3 + 3])
+    bright = (3 * r + 6 * g + b) / 2550
+    if bright < 0.03:
+        return None
+    return LETTERS[spot % len(LETTERS)] if LETTERS else RAMP[min(9, int(bright * 10))], (r, g, b)
+
+
+def draw(t, columns, lines, truecolor):
+    """Build one frame, shrunk to fit the window."""
+    step = max(1, WIDTH / columns, HEIGHT / max(1, lines - 2))
+    across, down = int(WIDTH / step), int(HEIGHT / step)
+    margin = " " * ((columns - across) // 2)
+    rows = []
+    for row in range(down):
+        out, last = [margin], None
+        for column in range(across):
+            found = cell(int(column * step), int(row * step), t)
+            if not found:
+                out.append(" ")
+                continue
+            char, color = found
+            if color != last:
+                r, g, b = color
+                out.append(f"\x1b[38;2;{r};{g};{b}m" if truecolor else
+                           f"\x1b[38;5;{16 + 36 * round(r / 51) + 6 * round(g / 51) + round(b / 51)}m")
+                last = color
+            out.append(char)
+        rows.append("".join(out) + "\x1b[K")
+    typed = MESSAGE[:min(columns - 1, int(t * 12))]
+    rows += ["\x1b[K", "\x1b[0m" + " " * ((columns - len(MESSAGE)) // 2) + typed + "\x1b[K"]
+    return "\x1b[H" + "\r\n".join(rows[:lines])
+
+
+def main():
+    if not sys.stdout.isatty():
+        sys.exit("Run this in a terminal window: python3 animation.py")
+    os.system("")  # switches on colors in older Windows terminals
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    truecolor = os.environ.get("COLORTERM") in ("truecolor", "24bit") or "WT_SESSION" in os.environ
+    began, size = time.monotonic(), None
+    sys.stdout.write("\x1b[?1049h\x1b[?25l")
+    try:
+        while True:
+            now = time.monotonic()
+            window = tuple(shutil.get_terminal_size())
+            if window != size:
+                size = window
+                sys.stdout.write("\x1b[2J")
+            sys.stdout.write(draw(now - began, *size, truecolor))
+            sys.stdout.flush()
+            time.sleep(max(0, 1 / FPS - (time.monotonic() - now)))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        sys.stdout.write("\x1b[0m\x1b[?25h\x1b[?1049l")
+
+
+# The picture: red, green and blue for every letter
+PICTURE = base64.b64decode("""
+${picture}
+""")
+
+if __name__ == "__main__":
+    main()
+`;
+}
+const encode = pixels => btoa(Array.from(pixels, c => String.fromCharCode(c)).join("")).replace(/.{100}/g, "$&\n");
+</script>
+
+<script>
+const $ = id => document.getElementById(id);
+const view = $("view"), pen = view.getContext("2d"), form = $("controls"), statusLine = $("status");
+const art = { width: 0, height: 0, pixels: null, letters: "", message: "", effect: "bloom" };
+let source = sampleRose(), began = performance.now(), pausedAt = null;
+
+function sampleRose() {
+  const c = document.createElement("canvas"), p = c.getContext("2d");
+  c.width = c.height = 600;
+  p.translate(300, 300);
+  for (let ring = 5; ring > 0; ring--) for (let i = 0; i < 5; i++) {
+    p.save();
+    p.rotate(ring * 0.62 + i * 2 * PI / 5);
+    const size = ring * 40, fill = p.createRadialGradient(0, size * 0.2, 0, 0, size * 0.55, size * 0.95);
+    fill.addColorStop(0, "#3d0119"); fill.addColorStop(0.7, "#c81e68"); fill.addColorStop(1, "#ffb3d3");
+    p.fillStyle = fill;
+    p.beginPath();
+    p.ellipse(0, size * 0.62, size * 0.72, size * 0.66, 0, 0, 2 * PI);
+    p.fill();
+    p.lineWidth = 11;
+    p.strokeStyle = "#1c000b";
+    p.stroke();
+    p.restore();
+  }
+  return c;
+}
+
+function say(text, bad = false) {
+  statusLine.textContent = text;
+  statusLine.classList.toggle("bad", bad);
+}
+
+// Shrink the picture to one pixel per letter and stretch its contrast.
+function convert() {
+  const W = +$("detail").value;
+  const H = max(1, min(120, Math.round(W * source.height / source.width / 2))); // letters are twice as tall as wide
+  const small = document.createElement("canvas");
+  small.width = W; small.height = H;
+  const p = small.getContext("2d", { willReadFrequently: true });
+  p.imageSmoothingQuality = "high";
+  p.drawImage(source, 0, 0, W, H);
+  const data = p.getImageData(0, 0, W, H).data, pixels = new Uint8Array(W * H * 3), levels = [];
+  const clear = i => data[i * 4 + 3] / 255; // see-through parts become black
+  const light = i => (0.3 * data[i * 4] + 0.6 * data[i * 4 + 1] + 0.1 * data[i * 4 + 2]) * clear(i);
+  for (let i = 0; i < W * H; i++) levels.push(light(i));
+  levels.sort((a, b) => a - b);
+  const low = levels[floor(levels.length * 0.02)], span = max(30, levels[floor(levels.length * 0.98)] - low);
+  const tint = form.elements.color.value === "tint" && [1, 3, 5].map(k => parseInt($("tint").value.slice(k, k + 2), 16));
+  for (let i = 0; i < W * H; i++) for (let k = 0; k < 3; k++) {
+    const value = tint ? tint[k] * max(0, light(i) - low) / span : (data[i * 4 + k] * clear(i) - low) / span * 255;
+    pixels[i * 3 + k] = max(0, min(255, value));
+  }
+  Object.assign(art, { width: W, height: H, pixels });
+  $("size").textContent = `${W} × ${H} letters`;
+}
+
+function refresh() {
+  convert();
+  art.letters = oneColumn($("letters").value);
+  art.message = plain($("message").value);
+  art.effect = form.elements.effect.value;
+  $("code").textContent = python(art, `... ${art.width * art.height} colors, included when you copy or download ...`);
+  view.width = art.width * 10;
+  view.height = (art.height + 2) * 20;
+  paint();
+}
+
+function paint() {
+  const t = ((pausedAt ?? performance.now()) - began) / 1000;
+  pen.fillStyle = "#0b0508";
+  pen.fillRect(0, 0, view.width, view.height);
+  pen.font = "bold 17px Menlo, Consolas, monospace";
+  pen.textAlign = "center";
+  pen.textBaseline = "middle";
+  for (let y = 0; y < art.height; y++) for (let x = 0; x < art.width; x++) {
+    const found = cell(art, x, y, t);
+    if (!found) continue;
+    pen.fillStyle = `rgb(${found[1]})`;
+    pen.fillText(found[0], x * 10 + 5, y * 20 + 10);
+  }
+  pen.fillStyle = "#ffe3ef";
+  pen.fillText([...art.message].slice(0, floor(t * 12)).join(""), view.width / 2, view.height - 10);
+}
+
+async function load(file) {
+  if (!file) return;
+  try {
+    source = await createImageBitmap(file);
+  } catch {
+    return say("This browser can't open that file as a picture. Try a JPG or PNG.", true);
+  }
+  say(`Showing ${file.name}`);
+  replay();
+  refresh();
+}
+function replay() {
+  began = performance.now();
+  if (pausedAt !== null) began = pausedAt - 4000;
+}
+function setPaused(on) {
+  if (on) pausedAt = performance.now();
+  else { began += performance.now() - pausedAt; pausedAt = null; }
+  $("pause").textContent = on ? "Play" : "Pause";
+}
+
+$("file").addEventListener("change", e => load(e.target.files[0]));
+$("tint").addEventListener("input", () => { form.elements.color.value = "tint"; });
+form.addEventListener("input", e => {
+  if (e.target.id === "file") return;
+  if (e.target.name === "effect" || e.target.id === "message") replay();
+  refresh();
+});
+form.addEventListener("submit", e => e.preventDefault());
+$("pause").addEventListener("click", () => setPaused(pausedAt === null));
+addEventListener("dragover", e => { e.preventDefault(); $("stage").classList.add("over"); });
+addEventListener("dragleave", e => { if (!e.relatedTarget) $("stage").classList.remove("over"); });
+addEventListener("drop", e => { e.preventDefault(); $("stage").classList.remove("over"); load(e.dataTransfer.files[0]); });
+
+const fullCode = () => python(art, encode(art.pixels));
+$("copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(fullCode()); $("copy").textContent = "Copied"; }
+  catch { $("copy").textContent = "Couldn't copy. Use Download"; }
+  setTimeout(() => { $("copy").textContent = "Copy code"; }, 2500);
+});
+$("download").addEventListener("click", () => {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([fullCode()], { type: "text/x-python" }));
+  link.download = "animation.py";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+});
+
+refresh();
+if (matchMedia("(prefers-reduced-motion: reduce)").matches) { began -= 4000; setPaused(true); refresh(); }
+let last = 0;
+requestAnimationFrame(function tick(now) {
+  if (pausedAt === null && now - last > 60) { last = now; paint(); }
+  requestAnimationFrame(tick);
+});
+</script>
+</html>
