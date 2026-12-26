@@ -51,6 +51,13 @@
       <p id="status" role="status">Showing a sample rose. You can also drop a picture on it.</p>
     </div>
     <fieldset>
+      <legend>The Python code makes</legend>
+      <div class="choices">
+        <label><input type="radio" name="output" value="video" checked>A fine video</label>
+        <label><input type="radio" name="output" value="terminal">A terminal show</label>
+      </div>
+    </fieldset>
+    <fieldset>
       <legend>Animation</legend>
       <div class="choices">
         <label><input type="radio" name="effect" value="bloom" checked>Bloom</label>
@@ -71,7 +78,7 @@
       </div>
     </fieldset>
     <label>Detail <small id="size"></small>
-      <input type="range" id="detail" min="50" max="160" step="10" value="100"></label>
+      <input type="range" id="detail" min="100" max="400" step="20" value="320"></label>
     <button type="button" id="pause" aria-pressed="false">Pause</button>
   </form>
   <section id="codebox">
@@ -81,12 +88,14 @@
       <button type="button" id="download" class="main">Download animation.py</button>
     </div>
     <pre id="code" tabindex="0" aria-label="Python code"></pre>
-    <p>To play it, open a terminal where you saved the file and run <code>python3 animation.py</code> (on Windows, <code>python animation.py</code>). It needs Python 3 and nothing else. Press Ctrl+C to stop.</p>
+    <p id="help-video">In a terminal, go to where you saved the file. Set up once with <code>python3 -m pip install numpy pillow imageio-ffmpeg</code>, then run <code>python3 animation.py</code>. It saves <code>animation.mp4</code> next to it, which can take a minute or two. On Windows, type <code>python</code> instead of <code>python3</code>.</p>
+    <p id="help-terminal" hidden>In a terminal, go to where you saved the file and run <code>python3 animation.py</code> (on Windows, <code>python animation.py</code>). It needs Python 3 and nothing else. Press Ctrl+C to stop. Make the window bigger, or its text smaller, to see more detail.</p>
   </section>
 </main>
 
 <script id="core">
-// Everything here is drawn twice: once by this preview, once by the Python it writes. test.mjs checks they agree.
+// Everything here is drawn twice: once by this preview, once by the Python it writes.
+// The Python effects use m, bigger and noise so the same text runs on plain math and on numpy. test.mjs checks they agree.
 const RAMP = " .:-=+*#%@";
 const { sin, exp, hypot, floor, min, max, PI } = Math;
 const mod = (a, b) => a - b * floor(a / b); // like Python's %
@@ -103,16 +112,14 @@ const EFFECTS = {
       return [x, y, glow * min(1, 9 - t)];
     },
     py: String.raw`    t %= 9
-    gap = t / 3 - math.hypot(x - WIDTH / 2, (y - HEIGHT / 2) * 2) / math.hypot(WIDTH / 2, HEIGHT)
-    if gap < 0:
-        return x, y, 0
-    glow = 1 + 1.2 * max(0, 1 - gap * 8) + 0.15 * math.sin(t * 3 + noise(x, y) * 2 * math.pi)
-    return x, y, glow * min(1, 9 - t)`,
+    gap = t / 3 - m.hypot(x - WIDTH / 2, (y - HEIGHT / 2) * 2) / m.hypot(WIDTH / 2, HEIGHT)
+    glow = 1 + 1.2 * bigger(0, 1 - gap * 8) + 0.15 * m.sin(t * 3 + noise(x, y) * 2 * m.pi)
+    return x, y, (gap >= 0) * glow * min(1, 9 - t)`,
   },
   wave: {
     js: (x, y, t) => [x + 2.5 * sin(y * 0.25 + t * 2.2), y + 0.8 * sin(x * 0.12 + t * 1.6), 1 + 0.25 * sin(x * 0.2 + y * 0.3 - t * 2.5)],
-    py: String.raw`    glow = 1 + 0.25 * math.sin(x * 0.2 + y * 0.3 - t * 2.5)
-    return x + 2.5 * math.sin(y * 0.25 + t * 2.2), y + 0.8 * math.sin(x * 0.12 + t * 1.6), glow`,
+    py: String.raw`    glow = 1 + 0.25 * m.sin(x * 0.2 + y * 0.3 - t * 2.5)
+    return x + 2.5 * m.sin(y * 0.25 + t * 2.2), y + 0.8 * m.sin(x * 0.12 + t * 1.6), glow`,
   },
   rain: {
     js(x, y, t, W, H) {
@@ -120,7 +127,7 @@ const EFFECTS = {
       return [x, y, 0.35 + 1.5 * exp(-0.22 * mod(drop - y, H * 1.6))];
     },
     py: String.raw`    drop = t * (14 + 10 * noise(x, 0)) + noise(x, 1) * HEIGHT * 2
-    return x, y, 0.35 + 1.5 * math.exp(-0.22 * ((drop - y) % (HEIGHT * 1.6)))`,
+    return x, y, 0.35 + 1.5 * m.exp(-0.22 * ((drop - y) % (HEIGHT * 1.6)))`,
   },
   gather: {
     js(x, y, t, W, H) {
@@ -151,10 +158,14 @@ const plain = text => text.normalize("NFC").replace(/[\p{C}\u2028\u2029]/gu, "")
 // Only one-column characters keep the picture lined up in a terminal.
 const oneColumn = text => plain(text).replace(/[^\u0021-\u007e\u00a1-\u024f\u0370-\u052f♥★●]/g, "");
 
-function python(art, picture) {
+const SECONDS = { bloom: 9, wave: 8, rain: 10, gather: 8 };
+const BACKING = 0.45; // how strongly a video fills in behind each letter
+const python = (art, picture) => (art.output === "video" ? videoPython : terminalPython)(art, picture);
+
+function terminalPython(art, picture) {
   return String.raw`"""A picture drawn in moving letters. Run: python3 animation.py  (Ctrl+C to stop)"""
 import base64
-import math
+import math as m
 import os
 import shutil
 import sys
@@ -165,10 +176,11 @@ MESSAGE = ${JSON.stringify(art.message)}
 FPS = 15
 WIDTH, HEIGHT = ${art.width}, ${art.height}
 RAMP = "${RAMP}"
+bigger = max
 
 
 def noise(x, y):
-    return math.sin(x * 12.9898 + y * 78.233) * 43758.5453 % 1
+    return m.sin(x * 12.9898 + y * 78.233) * 43758.5453 % 1
 
 
 def ${art.effect}(x, y, t):
@@ -179,7 +191,7 @@ ${EFFECTS[art.effect].py}
 def cell(x, y, t):
     """Return one character and its color, or None for an empty cell."""
     sx, sy, light = ${art.effect}(x, y, t)
-    sx, sy = math.floor(sx), math.floor(sy)
+    sx, sy = m.floor(sx), m.floor(sy)
     if light <= 0 or not (0 <= sx < WIDTH and 0 <= sy < HEIGHT):
         return None
     spot = sy * WIDTH + sx
@@ -250,13 +262,114 @@ if __name__ == "__main__":
     main()
 `;
 }
+function videoPython(art, picture) {
+  return String.raw`"""A picture drawn in tiny moving letters, saved as a video.
+
+Set up once:  python3 -m pip install numpy pillow imageio-ffmpeg
+Run:          python3 animation.py
+"""
+import base64
+
+import imageio_ffmpeg
+import numpy as m
+from PIL import Image, ImageDraw, ImageFont
+
+LETTERS = ${JSON.stringify(art.letters)}  # leave empty to draw with symbols
+MESSAGE = ${JSON.stringify(art.message)}
+OUTPUT = "animation.mp4"
+SECONDS, FPS = ${SECONDS[art.effect]}, 24
+WIDTH, HEIGHT = ${art.width}, ${art.height}  # in letters
+CELL_W, CELL_H = ${art.cell}, ${art.cell * 2}  # pixels per letter
+CAPTION_H = ${art.caption}
+BACKING = ${BACKING}  # how strongly to fill in behind each letter
+NIGHT = (11, 5, 8)
+RAMP = "${RAMP}"
+bigger = m.maximum
+
+
+def noise(x, y):
+    return m.sin(x * 12.9898 + y * 78.233) * 43758.5453 % 1
+
+
+def ${art.effect}(x, y, t):
+    """Return where to read the picture, and how bright to draw it."""
+${EFFECTS[art.effect].py}
+
+
+def cells(t):
+    """Work out every letter at once: which are visible, which character, what color."""
+    y, x = m.mgrid[0:HEIGHT, 0:WIDTH]
+    sx, sy, light = ${art.effect}(x, y, t)
+    sx, sy = m.floor(sx).astype(int), m.floor(sy).astype(int)
+    inside = (sx >= 0) & (sx < WIDTH) & (sy >= 0) & (sy < HEIGHT) & (light > 0)
+    spot = m.where(inside, sy * WIDTH + sx, 0)
+    color = m.minimum(255, PICTURE[spot] * m.asarray(light)[..., None]).astype(int)
+    bright = (color @ [3, 6, 1]) / 2550
+    index = spot % len(LETTERS) if LETTERS else m.minimum(9, (bright * 10).astype(int))
+    return inside & (bright >= 0.03), index, color
+
+
+def font(size):
+    for name in ("Menlo.ttc", "consolab.ttf", "DejaVuSansMono-Bold.ttf"):
+        try:
+            return ImageFont.truetype(name, size, index=1 if name == "Menlo.ttc" else 0)
+        except OSError:
+            pass
+    return ImageFont.load_default(size)
+
+
+def glyphs():
+    """Draw each character once, as how much ink covers every pixel."""
+    face, sheets = font(round(CELL_H * 0.85)), []
+    for char in LETTERS or RAMP:
+        sheet = Image.new("L", (CELL_W, CELL_H))
+        ImageDraw.Draw(sheet).text((CELL_W / 2, CELL_H / 2), char, 255, face, "mm")
+        sheets.append(m.asarray(sheet, m.float32) / 255)
+    return BACKING + (1 - BACKING) * m.stack(sheets)
+
+
+def draw(t, ink):
+    """Build one frame of the video."""
+    shown, index, color = cells(t)
+    color = m.where(shown[..., None], color, 0).astype(m.float32)
+    frame = color[:, None, :, None] * ink[index].transpose(0, 2, 1, 3)[..., None]
+    frame = m.where(shown[:, None, :, None, None], frame, m.float32(NIGHT))
+    frame = frame.reshape(HEIGHT * CELL_H, WIDTH * CELL_W, 3).astype(m.uint8)
+    caption = Image.new("RGB", (WIDTH * CELL_W, CAPTION_H), NIGHT)
+    ImageDraw.Draw(caption).text((WIDTH * CELL_W / 2, CAPTION_H / 2), MESSAGE[:int(t * 12)],
+                                 "#ffe3ef", font(CAPTION_H // 3), "mm")
+    return m.vstack([frame, m.asarray(caption)])
+
+
+def main():
+    size = (WIDTH * CELL_W, HEIGHT * CELL_H + CAPTION_H)
+    video = imageio_ffmpeg.write_frames(OUTPUT, size, fps=FPS, quality=5, macro_block_size=2)
+    video.send(None)
+    ink, total = glyphs(), SECONDS * FPS
+    for number in range(total):
+        video.send(m.ascontiguousarray(draw(number / FPS, ink)))
+        print(f"\rDrawing frame {number + 1} of {total}", end="", flush=True)
+    video.close()
+    print(f"\nSaved {OUTPUT}")
+
+
+# The picture: red, green and blue for every letter
+PICTURE = m.frombuffer(base64.b64decode("""
+${picture}
+"""), m.uint8).reshape(-1, 3)
+
+if __name__ == "__main__":
+    main()
+`;
+}
 const encode = pixels => btoa(Array.from(pixels, c => String.fromCharCode(c)).join("")).replace(/.{100}/g, "$&\n");
 </script>
 
 <script>
 const $ = id => document.getElementById(id);
 const view = $("view"), pen = view.getContext("2d"), form = $("controls"), statusLine = $("status");
-const art = { width: 0, height: 0, pixels: null, letters: "", message: "", effect: "bloom" };
+const art = { width: 0, height: 0, pixels: null, letters: "", message: "", effect: "bloom", output: "video", cell: 5, caption: 0 };
+let image, ink;
 let source = sampleRose(), began = performance.now(), pausedAt = null;
 
 function sampleRose() {
@@ -287,8 +400,8 @@ function say(text, bad = false) {
 
 // Shrink the picture to one pixel per letter and stretch its contrast.
 function convert() {
-  const W = +$("detail").value;
-  const H = max(1, min(120, Math.round(W * source.height / source.width / 2))); // letters are twice as tall as wide
+  const tall = source.height / source.width / 2; // letters are twice as tall as wide
+  const W = max(2, floor(min(+$("detail").value, 300 / tall))), H = max(1, Math.round(W * tall));
   const small = document.createElement("canvas");
   small.width = W; small.height = H;
   const p = small.getContext("2d", { willReadFrequently: true });
@@ -310,31 +423,58 @@ function convert() {
 }
 
 function refresh() {
+  art.output = form.elements.output.value;
   convert();
   art.letters = oneColumn($("letters").value);
   art.message = plain($("message").value);
   art.effect = form.elements.effect.value;
+  art.cell = max(5, Math.round(1600 / art.width));
+  view.width = art.width * art.cell;
+  art.caption = 2 * Math.round(max(view.width, 600) / 36);
+  view.height = art.height * art.cell * 2 + art.caption;
   $("code").textContent = python(art, `... ${art.width * art.height} colors, included when you copy or download ...`);
-  view.width = art.width * 10;
-  view.height = (art.height + 2) * 20;
+  $("help-video").hidden = art.output !== "video";
+  $("help-terminal").hidden = art.output !== "terminal";
+  image = pen.createImageData(view.width, art.height * art.cell * 2);
+  ink = drawInk();
   paint();
 }
 
+// How much of each pixel every character covers.
+function drawInk() {
+  const w = art.cell, h = w * 2, c = document.createElement("canvas"), p = c.getContext("2d", { willReadFrequently: true });
+  c.width = w; c.height = h;
+  p.font = `bold ${Math.round(h * 0.85)}px Menlo, Consolas, monospace`;
+  p.textAlign = "center";
+  p.textBaseline = "middle";
+  const backing = art.output === "video" ? BACKING : 0;
+  return new Map([...(art.letters || RAMP)].map(char => {
+    p.clearRect(0, 0, w, h);
+    p.fillText(char, w / 2, h / 2);
+    const { data } = p.getImageData(0, 0, w, h);
+    return [char, Float32Array.from({ length: w * h }, (_, i) => backing + (1 - backing) * data[i * 4 + 3] / 255)];
+  }));
+}
+
 function paint() {
-  const t = ((pausedAt ?? performance.now()) - began) / 1000;
-  pen.fillStyle = "#0b0508";
-  pen.fillRect(0, 0, view.width, view.height);
-  pen.font = "bold 17px Menlo, Consolas, monospace";
-  pen.textAlign = "center";
-  pen.textBaseline = "middle";
+  const t = ((pausedAt ?? performance.now()) - began) / 1000, w = art.cell, h = w * 2;
+  const out = new Uint32Array(image.data.buffer);
+  out.fill(0xff08050b); // night, as alpha, blue, green, red
   for (let y = 0; y < art.height; y++) for (let x = 0; x < art.width; x++) {
     const found = cell(art, x, y, t);
     if (!found) continue;
-    pen.fillStyle = `rgb(${found[1]})`;
-    pen.fillText(found[0], x * 10 + 5, y * 20 + 10);
+    const [r, g, b] = found[1], cover = ink.get(found[0]);
+    for (let j = 0, i = 0; j < h; j++) for (let at = (y * h + j) * view.width + x * w, end = at + w; at < end; at++, i++)
+      out[at] = 0xff000000 | b * cover[i] << 16 | g * cover[i] << 8 | r * cover[i];
   }
+  pen.putImageData(image, 0, 0);
+  pen.fillStyle = "#0b0508";
+  pen.fillRect(0, image.height, view.width, art.caption);
   pen.fillStyle = "#ffe3ef";
-  pen.fillText([...art.message].slice(0, floor(t * 12)).join(""), view.width / 2, view.height - 10);
+  pen.font = `bold ${floor(art.caption / 3)}px Menlo, Consolas, monospace`;
+  pen.textAlign = "center";
+  pen.textBaseline = "middle";
+  pen.fillText([...art.message].slice(0, floor(t * 12)).join(""), view.width / 2, view.height - art.caption / 2);
 }
 
 async function load(file) {
@@ -362,6 +502,11 @@ $("file").addEventListener("change", e => load(e.target.files[0]));
 $("tint").addEventListener("input", () => { form.elements.color.value = "tint"; });
 form.addEventListener("input", e => {
   if (e.target.id === "file") return;
+  if (e.target.name === "output") { // a terminal window can't show as many letters
+    const fine = e.target.value === "video";
+    $("detail").max = fine ? 400 : 200;
+    $("detail").value = fine ? 320 : 140;
+  }
   if (e.target.name === "effect" || e.target.id === "message") replay();
   refresh();
 });
